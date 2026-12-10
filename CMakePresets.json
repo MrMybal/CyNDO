@@ -1,0 +1,74 @@
+{
+  "version": 4,
+  "cmakeMinimumRequired": { "major": 3, "minor": 23, "patch": 0 },
+  "configurePresets": [
+    {
+      "name": "base",
+      "hidden": true,
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": {
+        "CYNDO_BUILD_TESTS": "ON",
+        "CYNDO_BUILD_CLI": "ON"
+      }
+    },
+    {
+      "name": "cpu-release",
+      "inherits": "base",
+      "displayName": "CPU-only Release (Headless CI)",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CYNDO_ENABLE_VULKAN": "OFF",
+        "CYNDO_BUILD_BENCHMARKS": "ON"
+      }
+    },
+    {
+      "name": "cpu-debug",
+      "inherits": "base",
+      "displayName": "CPU-only Debug",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CYNDO_ENABLE_VULKAN": "OFF",
+        "CYNDO_BUILD_BENCHMARKS": "OFF"
+      }
+    },
+    {
+      "name": "vk-release",
+      "inherits": "base",
+      "displayName": "Vulkan 1.3/1.4 + Slang Release",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CYNDO_ENABLE_VULKAN": "ON",
+        "CYNDO_BUILD_BENCHMARKS": "ON"
+      }
+    },
+    {
+      "name": "vk-debug",
+      "inherits": "base",
+      "displayName": "Vulkan 1.3/1.4 + Slang Debug",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CYNDO_ENABLE_VULKAN": "ON",
+        "CYNDO_BUILD_BENCHMARKS": "ON"
+      }
+    }
+  ],
+  "buildPresets": [
+    { "name": "cpu-release", "configurePreset": "cpu-release" },
+    { "name": "cpu-debug", "configurePreset": "cpu-debug" },
+    { "name": "vk-release", "configurePreset": "vk-release" },
+    { "name": "vk-debug", "configurePreset": "vk-debug" }
+  ],
+  "testPresets": [
+    {
+      "name": "cpu-release",
+      "configurePreset": "cpu-release",
+      "output": { "outputOnFailure": true }
+    },
+    {
+      "name": "vk-release",
+      "configurePreset": "vk-release",
+      "output": { "outputOnFailure": true }
+    }
+  ]
+}

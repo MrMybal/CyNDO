@@ -1,0 +1,161 @@
+name: CyNDO Headless CI
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CYNNL_REPO: MrMybal/CyNNL
+  CYNNL_REF: e2d1a90b2505ab5409361ef04d010060493e0131
+
+jobs:
+  dependency-access:
+    runs-on: ubuntu-24.04
+    outputs:
+      available: ${{ steps.access.outputs.available }}
+    steps:
+      - name: Check optional private dependency access
+        id: access
+        env:
+          CYNNL_READ_TOKEN: ${{ secrets.CYNNL_READ_TOKEN }}
+        run: |
+          if [ -n "$CYNNL_READ_TOKEN" ]; then
+            echo 'available=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'available=false' >> "$GITHUB_OUTPUT"
+            echo '::warning::CPU jobs skipped: set CYNNL_READ_TOKEN with Contents read access to MrMybal/CyNNL.'
+            echo 'CPU tests were not run. Add the CYNNL_READ_TOKEN repository Actions secret, then rerun the workflow.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  cpu-headless-linux:
+    needs: dependency-access
+    if: needs.dependency-access.outputs.available == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout CyNDO
+        uses: actions/checkout@v4
+        with:
+          path: CyNDO
+
+      - name: Check private dependency access
+        env:
+          CYNNL_READ_TOKEN: ${{ secrets.CYNNL_READ_TOKEN }}
+        run: |
+          if [ -z "$CYNNL_READ_TOKEN" ]; then
+            echo '::error::Set the CYNNL_READ_TOKEN Actions secret with Contents read access to MrMybal/CyNNL.'
+            exit 1
+          fi
+
+      - name: Checkout CyNNL 0.4.0
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.CYNNL_REPO }}
+          ref: ${{ env.CYNNL_REF }}
+          token: ${{ secrets.CYNNL_READ_TOKEN }}
+          persist-credentials: false
+          path: CyNNL
+
+      - name: Install Ninja & CMake
+        run: sudo apt-get update && sudo apt-get install -y ninja-build cmake g++
+
+      - name: Configure CPU-only Headless Build
+        run: |
+          cmake -S CyNDO -B CyNDO/build/cpu-release -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCYNDO_ENABLE_VULKAN=OFF \
+            -DCYNDO_BUILD_TESTS=ON \
+            -DCYNDO_BUILD_CLI=ON \
+            -DCYNDO_BUILD_BENCHMARKS=ON \
+            -DCYNDO_WARNINGS_AS_ERRORS=ON \
+            -DCYNNL_DIR=$PWD/CyNNL
+
+      - name: Build
+        run: cmake --build CyNDO/build/cpu-release
+
+      - name: Run cyndo-tests-cpu
+        run: ctest --test-dir CyNDO/build/cpu-release --output-on-failure
+
+  cpu-headless-windows:
+    needs: dependency-access
+    if: needs.dependency-access.outputs.available == 'true'
+    runs-on: windows-2022
+    steps:
+      - name: Checkout CyNDO
+        uses: actions/checkout@v4
+        with:
+          path: CyNDO
+
+      - name: Check private dependency access
+        env:
+          CYNNL_READ_TOKEN: ${{ secrets.CYNNL_READ_TOKEN }}
+        shell: pwsh
+        run: |
+          if (-not $env:CYNNL_READ_TOKEN) {
+            Write-Output '::error::Set the CYNNL_READ_TOKEN Actions secret with Contents read access to MrMybal/CyNNL.'
+            exit 1
+          }
+
+      - name: Checkout CyNNL 0.4.0
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.CYNNL_REPO }}
+          ref: ${{ env.CYNNL_REF }}
+          token: ${{ secrets.CYNNL_READ_TOKEN }}
+          persist-credentials: false
+          path: CyNNL
+
+      - name: Setup MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Configure & Build CPU-only Headless
+        shell: cmd
+        run: |
+          cmake -S CyNDO -B CyNDO/build/cpu-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DCYNDO_ENABLE_VULKAN=OFF -DCYNDO_BUILD_TESTS=ON -DCYNDO_BUILD_CLI=ON -DCYNDO_WARNINGS_AS_ERRORS=ON -DCYNNL_DIR=%CD%/CyNNL
+          cmake --build CyNDO/build/cpu-release
+
+      - name: Run cyndo-tests-cpu
+        shell: cmd
+        run: ctest --test-dir CyNDO/build/cpu-release --output-on-failure
+
+  documentation:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: .CyDocBuild/package-lock.json
+      - name: Install pinned CyDoc toolchain
+        run: npm ci --prefix .CyDocBuild --no-audit --no-fund
+      - name: Validate English and French manual
+        run: npm run check --prefix .CyDocBuild
+      - name: Check generated documentation is current
+        run: git diff --exit-code -- Documentation
+
+  gitleaks:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Install Gitleaks 8.30.1
+        run: |
+          curl --fail --location --silent --show-error https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz --output "$RUNNER_TEMP/gitleaks.tar.gz"
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP" gitleaks
+      - name: Scan tracked files and archives
+        run: |
+          mkdir "$RUNNER_TEMP/publish-scan"
+          git archive HEAD | tar -xf - -C "$RUNNER_TEMP/publish-scan"
+          "$RUNNER_TEMP/gitleaks" dir "$RUNNER_TEMP/publish-scan" --redact --max-archive-depth 2 --no-banner
+          mkdir "$RUNNER_TEMP/cydoc-package-scan"
+          tar -xzf .CyDocBuild/vendor/cydoc-0.2.0.tgz -C "$RUNNER_TEMP/cydoc-package-scan"
+          "$RUNNER_TEMP/gitleaks" dir "$RUNNER_TEMP/cydoc-package-scan" --redact --max-archive-depth 2 --no-banner
+      - name: Scan Git history
+        run: '"$RUNNER_TEMP/gitleaks" git . --redact --log-opts="--all" --no-banner'
